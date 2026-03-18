@@ -3,6 +3,7 @@ package zapadapter
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	core "github.com/woozh02/log-lib/logger/core"
 	"go.uber.org/zap"
@@ -73,41 +74,65 @@ func createZapLogger(isDev bool) (logger core.Logger) {
 
 // Debug logs a debug message
 func (l *ZapLogger) Debug(msg string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Debug(msg)
 }
 
 // Info logs an info message
 func (l *ZapLogger) Info(msg string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Info(msg)
 }
 
 // Warn logs a warning message
 func (l *ZapLogger) Warn(msg string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Warn(msg)
 }
 
 // Error logs an error message
 func (l *ZapLogger) Error(msg string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Error(msg)
 }
 
 // DebugWithTags logs a debug message with tags
 func (l *ZapLogger) DebugWithTags(msg string, tags map[string]string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Debug(msg, convertTags(tags)...)
 }
 
 // InfoWithTags logs an info message with tags
 func (l *ZapLogger) InfoWithTags(msg string, tags map[string]string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Info(msg, convertTags(tags)...)
 }
 
 // WarnWithTags logs a warning message with tags
 func (l *ZapLogger) WarnWithTags(msg string, tags map[string]string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Warn(msg, convertTags(tags)...)
 }
 
 // ErrorWithTags logs an error message with tags
 func (l *ZapLogger) ErrorWithTags(msg string, tags map[string]string) {
+	if strings.TrimSpace(msg) == "" {
+		return
+	}
 	l.log.Error(msg, convertTags(tags)...)
 }
 

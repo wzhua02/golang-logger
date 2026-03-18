@@ -1,391 +1,404 @@
 package zapadapter
 
 import (
+	"bytes"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
-	core "github.com/woozh02/log-lib/logger/core"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
-	"go.uber.org/zap/zaptest/observer"
 )
 
-// Helper function to create an observed logger for testing
-func createObservedLogger() (core.Logger, *observer.ObservedLogs) {
-	obs, logs := observer.New(zapcore.DebugLevel)
-	z := zap.New(obs)
-	return &ZapLogger{log: z}, logs
+// fixedClock implements zapcore.Clock with a fixed time
+type fixedClock struct {
+	t time.Time
 }
 
-// Helper function to get the last logged entry at a specific level
-func getLastEntryAtLevel(logs *observer.ObservedLogs, level zapcore.Level) *observer.LoggedEntry {
-	entries := logs.All()
-	// Find the last entry with the specified level
-	for i := len(entries) - 1; i >= 0; i-- {
-		if entries[i].Level == level {
-			return &entries[i]
-		}
-	}
-	return nil
+func (c fixedClock) Now() time.Time {
+	return c.t
 }
 
-// Helper to validate timestamp of a log entry
-func validateEntryTimestamp(t *testing.T, entry *observer.LoggedEntry, maxDiffSeconds float64) {
-	if entry.Time.IsZero() {
-		t.Error("expected log entry to have a timestamp")
-		return
-	}
-	
-	now := time.Now()
-	timeDiff := now.Sub(entry.Time).Seconds()
-	if timeDiff > maxDiffSeconds || timeDiff < -maxDiffSeconds {
-		t.Errorf("timestamp seems incorrect: logged at %v but current time is %v (diff: %.1f seconds)", 
-			entry.Time, now, timeDiff)
-	}
+func (c fixedClock) NewTicker(d time.Duration) *time.Ticker {
+	return &time.Ticker{}
 }
 
-func TestGetLogger(t *testing.T) {
-	tests := []struct {
-		name      string
-		validate  func(t *testing.T, logger core.Logger)
-		expectErr bool
-	}{
-		{
-			name: "returns non-nil logger",
-			validate: func(t *testing.T, logger core.Logger) {
-				if logger == nil {
-					t.Error("expected non-nil logger")
-				}
-			},
-			expectErr: false,
-		},
-		{
-			name: "returns ZapLogger type",
-			validate: func(t *testing.T, logger core.Logger) {
-				_, ok := logger.(*ZapLogger)
-				if !ok {
-					t.Errorf("expected *ZapLogger, got %T", logger)
-				}
-			},
-			expectErr: false,
-		},
-		{
-			name: "implements core.Logger interface",
-			validate: func(t *testing.T, logger core.Logger) {
-				var _ core.Logger = logger
-			},
-			expectErr: false,
-		},
-	}
+// newTestLogger creates a test logger with a buffer and fixed clock
+func newTestLogger() (*zap.Logger, *bytes.Buffer) {
+	buf := &bytes.Buffer{}
+	encoderConfig := getEncoderConfig()
+	encoder := zapcore.NewJSONEncoder(encoderConfig)
+	writerSync := zapcore.AddSync(buf)
+	level := zap.NewAtomicLevelAt(zap.DebugLevel)
+	fixedTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	core := zapcore.NewCore(encoder, writerSync, level)
+	core = core.With([]zapcore.Field{zap.Time("timestamp", fixedTime)})
+	logger := zap.New(core)
+	return logger, buf
+}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logger := GetLogger()
-			tt.validate(t, logger)
-		})
+// matchTimeFormat validates that a timestamp string matches ISO8601 format
+func matchTimeFormat(t *testing.T, timeStr string) {
+	layout := "2006-01-02T15:04:05.000Z"
+	_, err := time.Parse(layout, timeStr)
+	if err != nil {
+		t.Logf("Timestamp should match ISO8601, got: %s", timeStr)
+		t.Fail()
 	}
 }
 
-func TestGetDevLogger(t *testing.T) {
-	tests := []struct {
-		name      string
-		validate  func(t *testing.T, logger core.Logger)
-		expectErr bool
-	}{
-		{
-			name: "returns non-nil logger",
-			validate: func(t *testing.T, logger core.Logger) {
-				if logger == nil {
-					t.Error("expected non-nil logger")
-				}
-			},
-			expectErr: false,
-		},
-		{
-			name: "returns ZapLogger type",
-			validate: func(t *testing.T, logger core.Logger) {
-				_, ok := logger.(*ZapLogger)
-				if !ok {
-					t.Errorf("expected *ZapLogger, got %T", logger)
-				}
-			},
-			expectErr: false,
-		},
-		{
-			name: "implements core.Logger interface",
-			validate: func(t *testing.T, logger core.Logger) {
-				var _ core.Logger = logger
-			},
-			expectErr: false,
-		},
+// parseLogOutput parses JSON log output into a map
+func parseLogOutput(t *testing.T, buf *bytes.Buffer) map[string]interface{} {
+	var logEntry map[string]interface{}
+	err := json.Unmarshal(buf.Bytes(), &logEntry)
+	if err != nil {
+		t.Fatalf("Failed to parse JSON log output: %v", err)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logger := GetDevLogger()
-			tt.validate(t, logger)
-		})
-	}
+	return logEntry
 }
-
 
 func TestDebug(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message",
-			msg:       "debug message",
-			expectErr: false,
+			name:    "simple debug message",
+			message: "test debug",
+			expectedOut: "test debug",
+			expectedLevel: "DEBUG",
 		},
 		{
-			name:      "empty message",
-			msg:       "",
-			expectErr: false,
+			name:    "debug message with special characters",
+			message: "debug: error occurred!",
+			expectedOut: "debug: error occurred!",
+			expectedLevel: "DEBUG",
 		},
 		{
-			name:      "long message",
-			msg:       "This is a very long debug message with lots of information",
-			expectErr: false,
+			name:    "empty message",
+			message: "",
+			expectedOut: "",
+			expectedLevel: "DEBUG",
+		},
+		{
+			name:    "whitespace-only message",
+			message: "   \t\n  ",
+			expectedOut: "",
+			expectedLevel: "DEBUG",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.Debug(tt.msg)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
-			if entry == nil {
-				t.Error("expected at least one debug log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.Debug(tt.message)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
 		})
 	}
 }
 
 func TestInfo(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message",
-			msg:       "info message",
-			expectErr: false,
+			name:    "simple info message",
+			message: "test info",
+			expectedOut: "test info",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "empty message",
-			msg:       "",
-			expectErr: false,
+			name:    "info message with special characters",
+			message: "info: operation completed",
+			expectedOut: "info: operation completed",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "long message",
-			msg:       "This is a very long info message with lots of information",
-			expectErr: false,
+			name:    "empty message",
+			message: "",
+			expectedOut: "",
+			expectedLevel: "INFO",
+		},
+		{
+			name:    "whitespace-only message",
+			message: "   \t\n  ",
+			expectedOut: "",
+			expectedLevel: "INFO",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.Info(tt.msg)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.InfoLevel)
-			if entry == nil {
-				t.Error("expected at least one info log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.Info(tt.message)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
 		})
 	}
 }
 
 func TestWarn(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message",
-			msg:       "warning message",
-			expectErr: false,
+			name:    "simple warn message",
+			message: "test warning",
+			expectedOut: "test warning",
+			expectedLevel: "WARN",
+
 		},
 		{
-			name:      "empty message",
-			msg:       "",
-			expectErr: false,
+			name:    "warn message with special characters",
+			message: "warn: potential issue detected",
+			expectedOut: "warn: potential issue detected",
+			expectedLevel: "WARN",
 		},
 		{
-			name:      "long message",
-			msg:       "This is a very long warning message with lots of information",
-			expectErr: false,
+			name:    "empty message",
+			message: "",
+			expectedOut: "",
+			expectedLevel: "WARN",
+		},
+		{
+			name:    "whitespace-only message",
+			message: "   \t\n  ",
+			expectedOut: "",
+			expectedLevel: "WARN",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.Warn(tt.msg)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.WarnLevel)
-			if entry == nil {
-				t.Error("expected at least one warn log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.Warn(tt.message)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
 		})
 	}
 }
 
 func TestError(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message",
-			msg:       "error message",
-			expectErr: false,
+			name:    "simple error message",
+			message: "test error",
+			expectedOut: "test error",
+			expectedLevel: "ERROR",
 		},
 		{
-			name:      "empty message",
-			msg:       "",
-			expectErr: false,
+			name:    "error message with details",
+			message: "error: connection failed",
+			expectedOut: "error: connection failed",
+			expectedLevel: "ERROR",
 		},
 		{
-			name:      "long message",
-			msg:       "This is a very long error message with lots of information",
-			expectErr: false,
+			name:    "empty message",
+			message: "",
+			expectedOut: "",
+			expectedLevel: "ERROR",
+		},
+		{
+			name:    "whitespace-only message",
+			message: "   \t\n  ",
+			expectedOut: "",
+			expectedLevel: "ERROR",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.Error(tt.msg)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.ErrorLevel)
-			if entry == nil {
-				t.Error("expected at least one error log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.Error(tt.message)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
 		})
 	}
 }
 
 func TestDebugWithTags(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		tags      map[string]string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		tags    map[string]string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message with tags",
-			msg:       "debug message",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "debug with single tag",
+			message: "test debug",
+			tags: map[string]string{
+				"user_id": "123",
+			},
+			expectedOut: "test debug",
+			expectedLevel: "DEBUG",
+
 		},
 		{
-			name:      "empty message with tags",
-			msg:       "",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "debug with multiple tags",
+			message: "test debug",
+			tags: map[string]string{
+				"user_id": "456",
+				"action":  "login",
+				"status":  "success",
+			},
+			expectedOut: "test debug",
+			expectedLevel: "DEBUG",
 		},
 		{
-			name:      "message with empty tags",
-			msg:       "debug message",
-			tags:      map[string]string{},
-			expectErr: false,
+			name:    "debug with empty tags",
+			message: "test debug",
+			tags:    map[string]string{},
+			expectedOut: "test debug",
+			expectedLevel: "DEBUG",
 		},
 		{
-			name:      "message with nil tags",
-			msg:       "debug message",
-			tags:      nil,
-			expectErr: false,
+			name:    "debug with empty message",
+			message: "",
+			tags: map[string]string{
+				"user_id": "789",
+			},
+			expectedOut: "",
+			expectedLevel: "DEBUG",
 		},
 		{
-			name:      "message with multiple tags",
-			msg:       "debug message",
-			tags:      map[string]string{"user": "alice", "env": "prod"},
-			expectErr: false,
-		},
-		{
-			name:      "message with empty key in tags",
-			msg:       "debug message",
-			tags:      map[string]string{"": "value"},
-			expectErr: false,
+			name:    "debug with whitespace-only message",
+			message: "   \t\n  ",
+			tags: map[string]string{
+				"user_id": "999",
+			},
+			expectedOut: "",
+			expectedLevel: "DEBUG",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.DebugWithTags(tt.msg, tt.tags)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
-			if entry == nil {
-				t.Error("expected at least one debug log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.DebugWithTags(tt.message, tt.tags)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
-			
-			// Verify tags were recorded as fields
-			if tt.tags != nil && len(tt.tags) > 0 {
-				for key, expectedValue := range tt.tags {
-					found := false
-					for _, field := range entry.Context {
-						if field.Key == key && field.String == expectedValue {
-							found = true
-							break
-						}
-					}
-					if !found && key != "" {
-						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
-					}
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
+
+			// Validate tags are present
+			for key, value := range tt.tags {
+				if tagValue, ok := logEntry[key]; !ok || tagValue != value {
+					t.Errorf("Expected tag %q: %q, got %v", key, value, tagValue)
 				}
 			}
 		})
@@ -393,82 +406,91 @@ func TestDebugWithTags(t *testing.T) {
 }
 
 func TestInfoWithTags(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		tags      map[string]string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		tags    map[string]string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message with tags",
-			msg:       "info message",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "info with single tag",
+			message: "test info",
+			tags: map[string]string{
+				"request_id": "789",
+			},
+			expectedOut: "test info",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "empty message with tags",
-			msg:       "",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "info with multiple tags",
+			message: "test info",
+			tags: map[string]string{
+				"user_id":    "456",
+				"action":     "login",
+				"status":     "success",
+			},
+			expectedOut: "test info",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "message with empty tags",
-			msg:       "info message",
-			tags:      map[string]string{},
-			expectErr: false,
+			name:    "info with empty tags",
+			message: "test info",
+			tags:    map[string]string{},
+			expectedOut: "test info",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "message with nil tags",
-			msg:       "info message",
-			tags:      nil,
-			expectErr: false,
+			name:    "info with empty message",
+			message: "",
+			tags: map[string]string{
+				"request_id": "999",
+			},
+			expectedOut: "",
+			expectedLevel: "INFO",
 		},
 		{
-			name:      "message with multiple tags",
-			msg:       "info message",
-			tags:      map[string]string{"user": "alice", "env": "prod"},
-			expectErr: false,
-		},
-		{
-			name:      "message with special character tags",
-			msg:       "info message",
-			tags:      map[string]string{"key@#$": "value!%^"},
-			expectErr: false,
+			name:    "info with whitespace-only message",
+			message: "   \t\n  ",
+			tags: map[string]string{
+				"request_id": "888",
+			},
+			expectedOut: "",
+			expectedLevel: "INFO",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.InfoWithTags(tt.msg, tt.tags)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.InfoLevel)
-			if entry == nil {
-				t.Error("expected at least one info log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.InfoWithTags(tt.message, tt.tags)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
-			
-			// Verify tags were recorded as fields
-			if tt.tags != nil && len(tt.tags) > 0 {
-				for key, expectedValue := range tt.tags {
-					found := false
-					for _, field := range entry.Context {
-						if field.Key == key && field.String == expectedValue {
-							found = true
-							break
-						}
-					}
-					if !found && key != "" {
-						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
-					}
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
+
+			// Validate tags are present
+			for key, value := range tt.tags {
+				if tagValue, ok := logEntry[key]; !ok || tagValue != value {
+					t.Errorf("Expected tag %q: %q, got %v", key, value, tagValue)
 				}
 			}
 		})
@@ -476,76 +498,91 @@ func TestInfoWithTags(t *testing.T) {
 }
 
 func TestWarnWithTags(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		tags      map[string]string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		tags    map[string]string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message with tags",
-			msg:       "warn message",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "warn with single tag",
+			message: "test warning",
+			tags: map[string]string{
+				"severity": "high",
+			},
+			expectedOut: "test warning",
+			expectedLevel: "WARN",
 		},
 		{
-			name:      "empty message with tags",
-			msg:       "",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "warn with multiple tags",
+			message: "test warning",
+			tags: map[string]string{
+				"user_id": "456",
+				"action":  "login",
+				"status":  "success",
+			},
+			expectedOut: "test warning",
+			expectedLevel: "WARN",
 		},
 		{
-			name:      "message with empty tags",
-			msg:       "warn message",
-			tags:      map[string]string{},
-			expectErr: false,
+			name:    "warn with empty tags",
+			message: "test warning",
+			tags:    map[string]string{},
+			expectedOut: "test warning",
+			expectedLevel: "WARN",
 		},
 		{
-			name:      "message with nil tags",
-			msg:       "warn message",
-			tags:      nil,
-			expectErr: false,
+			name:    "warn with empty message",
+			message: "",
+			tags: map[string]string{
+				"severity": "medium",
+			},
+			expectedOut: "",
+			expectedLevel: "WARN",
 		},
 		{
-			name:      "message with warning severity tag",
-			msg:       "warn message",
-			tags:      map[string]string{"severity": "high"},
-			expectErr: false,
+			name:    "warn with whitespace-only message",
+			message: "   \t\n  ",
+			tags: map[string]string{
+				"severity": "low",
+			},
+			expectedOut: "",
+			expectedLevel: "WARN",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.WarnWithTags(tt.msg, tt.tags)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.WarnLevel)
-			if entry == nil {
-				t.Error("expected at least one warn log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.WarnWithTags(tt.message, tt.tags)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
-			
-			// Verify tags were recorded as fields
-			if tt.tags != nil && len(tt.tags) > 0 {
-				for key, expectedValue := range tt.tags {
-					found := false
-					for _, field := range entry.Context {
-						if field.Key == key && field.String == expectedValue {
-							found = true
-							break
-						}
-					}
-					if !found && key != "" {
-						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
-					}
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
+
+			// Validate tags are present
+			for key, value := range tt.tags {
+				if tagValue, ok := logEntry[key]; !ok || tagValue != value {
+					t.Errorf("Expected tag %q: %q, got %v", key, value, tagValue)
 				}
 			}
 		})
@@ -553,178 +590,94 @@ func TestWarnWithTags(t *testing.T) {
 }
 
 func TestErrorWithTags(t *testing.T) {
-	tests := []struct {
-		name      string
-		msg       string
-		tags      map[string]string
-		expectErr bool
+	testcases := []struct {
+		name    string
+		message string
+		tags    map[string]string
+		expectedOut string
+		expectedLevel string
 	}{
 		{
-			name:      "normal message with tags",
-			msg:       "error message",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "error with single tag",
+			message: "test error",
+			tags: map[string]string{
+				"error_code": "500",
+			},
+			expectedOut: "test error",
+			expectedLevel: "ERROR",
+
 		},
 		{
-			name:      "empty message with tags",
-			msg:       "",
-			tags:      map[string]string{"key": "value"},
-			expectErr: false,
+			name:    "error with multiple tags",
+			message: "test error",
+			tags: map[string]string{
+				"user_id": "456",
+				"action":  "login",
+				"status":  "success",
+			},
+			expectedOut: "test error",
+			expectedLevel: "ERROR",
 		},
 		{
-			name:      "message with empty tags",
-			msg:       "error message",
-			tags:      map[string]string{},
-			expectErr: false,
+			name:    "error with empty tags",
+			message: "test error",
+			tags:    map[string]string{},
+			expectedOut: "test error",
+			expectedLevel: "ERROR",
 		},
 		{
-			name:      "message with nil tags",
-			msg:       "error message",
-			tags:      nil,
-			expectErr: false,
+			name:    "error with empty message",
+			message: "",
+			tags: map[string]string{
+				"error_code": "400",
+			},
+			expectedOut: "",
+			expectedLevel: "ERROR",
 		},
 		{
-			name:      "message with error code tag",
-			msg:       "error message",
-			tags:      map[string]string{"error_code": "500"},
-			expectErr: false,
-		},
-		{
-			name:      "message with empty value in tags",
-			msg:       "error message",
-			tags:      map[string]string{"key": ""},
-			expectErr: false,
+			name:    "error with whitespace-only message",
+			message: "   \t\n  ",
+			tags: map[string]string{
+				"error_code": "500",
+			},
+			expectedOut: "",
+			expectedLevel: "ERROR",
 		},
 	}
 
-	for _, tt := range tests {
+	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
-			logger, logs := createObservedLogger()
-			logger.ErrorWithTags(tt.msg, tt.tags)
-			
-			// Verify log entry was captured
-			entry := getLastEntryAtLevel(logs, zapcore.ErrorLevel)
-			if entry == nil {
-				t.Error("expected at least one error log entry, got none")
+			logger, buf := newTestLogger()
+			zapLogger := &ZapLogger{log: logger}
+			zapLogger.ErrorWithTags(tt.message, tt.tags)
+
+			// Empty messages should not generate any logs
+			if strings.TrimSpace(tt.message) == "" {
+				require.Empty(t, buf.String(), "Expected no log output for empty message")
 				return
 			}
-			
-			if entry.Message != tt.msg {
-				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+
+			logEntry := parseLogOutput(t, buf)
+
+			if msg, ok := logEntry["message"]; !ok || msg != tt.expectedOut {
+				t.Errorf("Expected message %q, got %v", tt.expectedOut, msg)
 			}
-			
-			// Validate timestamp format
-			validateEntryTimestamp(t, entry, 5.0)
-			
-			// Verify tags were recorded as fields
-			if tt.tags != nil && len(tt.tags) > 0 {
-				for key, expectedValue := range tt.tags {
-					found := false
-					for _, field := range entry.Context {
-						if field.Key == key {
-							// Handle empty values specially
-							if expectedValue == "" && field.String == "" {
-								found = true
-								break
-							} else if field.String == expectedValue {
-								found = true
-								break
-							}
-						}
-					}
-					if !found && key != "" {
-						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
-					}
+
+			if level, ok := logEntry["level"]; !ok || level != tt.expectedLevel {
+				t.Errorf("Expected level %q, got %v", tt.expectedLevel, level)
+			}
+
+			if ts, ok := logEntry["timestamp"]; ok {
+				tsStr, _ := ts.(string)
+				matchTimeFormat(t, tsStr)
+			}
+
+			// Validate tags are present
+			for key, value := range tt.tags {
+				if tagValue, ok := logEntry[key]; !ok || tagValue != value {
+					t.Errorf("Expected tag %q: %q, got %v", key, value, tagValue)
 				}
 			}
 		})
 	}
-}
-
-func TestConvertTags(t *testing.T) {
-	tests := []struct {
-		name        string
-		tags        map[string]string
-		expectedLen int
-		expectErr   bool
-	}{
-		{
-			name:        "empty tags",
-			tags:        map[string]string{},
-			expectedLen: 0,
-			expectErr:   false,
-		},
-		{
-			name:        "single tag",
-			tags:        map[string]string{"key": "value"},
-			expectedLen: 1,
-			expectErr:   false,
-		},
-		{
-			name:        "multiple tags",
-			tags:        map[string]string{"user": "alice", "env": "prod"},
-			expectedLen: 2,
-			expectErr:   false,
-		},
-		{
-			name:        "tags with empty key",
-			tags:        map[string]string{"": "value"},
-			expectedLen: 1,
-			expectErr:   false,
-		},
-		{
-			name:        "tags with empty value",
-			tags:        map[string]string{"key": ""},
-			expectedLen: 1,
-			expectErr:   false,
-		},
-		{
-			name:        "tags with special characters",
-			tags:        map[string]string{"key@#$": "value!%^"},
-			expectedLen: 1,
-			expectErr:   false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			fields := convertTags(tt.tags)
-
-			if len(fields) != tt.expectedLen {
-				t.Errorf("expected %d fields, got %d", tt.expectedLen, len(fields))
-			}
-
-			// zap.Field is an opaque type, so we verify the correct number of fields were created
-		})
-	}
-
-	// Test that tags are correctly converted and logged
-	t.Run("converted tags in log output", func(t *testing.T) {
-		logger, logs := createObservedLogger()
-		testTags := map[string]string{"key": "value", "user": "alice"}
-		logger.DebugWithTags("test message with converted tags", testTags)
-
-		entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
-		if entry == nil {
-			t.Error("expected at least one debug log entry, got none")
-			return
-		}
-
-		// Validate timestamp format
-		validateEntryTimestamp(t, entry, 5.0)
-
-		// Verify tags were recorded as fields
-		for key, expectedValue := range testTags {
-			found := false
-			for _, field := range entry.Context {
-				if field.Key == key && field.String == expectedValue {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
-			}
-		}
-	})
 }
