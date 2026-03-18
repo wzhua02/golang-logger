@@ -1,8 +1,12 @@
 package zapadapter
 
 import (
+	"fmt"
+	"os"
+
 	core "github.com/woozh02/log-lib/logger/core"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // ZapLogger is an adapter that implements the Logger interface using go.uber.org/zap
@@ -10,15 +14,60 @@ type ZapLogger struct {
 	log *zap.Logger
 }
 
-// GetLogger returns a production-configured zap logger wrapped in the Logger interface
-func GetLogger() core.Logger {
-	z, _ := zap.NewProduction()
-	return &ZapLogger{log: z}
+func getEncoderConfig() zapcore.EncoderConfig {
+	config := zapcore.EncoderConfig{
+		MessageKey: "message",
+		LevelKey:   "level",
+		TimeKey:    "time",
+		LineEnding: zapcore.DefaultLineEnding,
+		EncodeLevel: zapcore.CapitalLevelEncoder,
+		EncodeTime:  zapcore.ISO8601TimeEncoder,
+	}
+	return config
 }
 
-// GetDevLogger returns a development-configured zap logger wrapped in the Logger interface
+func initZapLogger(isDev bool) *zap.Logger {
+	encoderConfig := getEncoderConfig()
+	var encoder zapcore.Encoder
+
+	if isDev {
+		encoder = zapcore.NewJSONEncoder(encoderConfig)
+	} else {
+		encoder = zapcore.NewConsoleEncoder(encoderConfig)
+	}
+	stdout := zapcore.AddSync(os.Stdout)
+	level := zap.NewAtomicLevelAt(zap.DebugLevel)
+	core := zapcore.NewCore(encoder, stdout, level)
+	return zap.New(core)
+}
+
+// GetLogger returns a production-configured zap logger wrapped in the Logger interface,
+// or a NoopLogger if initialization fails
+func GetLogger() core.Logger {
+	return createZapLogger(false)
+}
+
+// GetDevLogger returns a development-configured zap logger wrapped in the Logger interface,
+// or a NoopLogger if initialization fails
 func GetDevLogger() core.Logger {
-	z, _ := zap.NewDevelopment()
+	return createZapLogger(true)
+}
+
+// createZapLogger safely initializes a zap logger and returns a NoopLogger on failure.
+// On initialization failure, it gracefully degrades to NoopLogger.
+func createZapLogger(isDev bool) (logger core.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger = core.NewNoop()
+			fmt.Fprintf(os.Stderr, "WARNING: Zap logger initialization panicked: %v. Falling back to NoopLogger.\n", r)
+		}
+	}()
+
+	z := initZapLogger(isDev)
+	if z == nil {
+		fmt.Fprintf(os.Stderr, "WARNING: Zap logger initialization returned nil. Falling back to NoopLogger.\n")
+		return core.NewNoop()
+	}
 	return &ZapLogger{log: z}
 }
 

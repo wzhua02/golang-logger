@@ -1,62 +1,46 @@
 package zapadapter
 
 import (
-	core "github.com/woozh02/log-lib/logger/core"
-	"bytes"
-	"encoding/json"
 	"testing"
 	"time"
+
+	core "github.com/woozh02/log-lib/logger/core"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-// Helper function to create a logger that writes to a buffer for testing
-func createTestLogger(buf *bytes.Buffer) core.Logger {
-	config := zap.NewProductionConfig()
-	config.EncoderConfig.MessageKey = "msg"
-	
-	writer := zapcore.AddSync(buf)
-	encoder := zapcore.NewJSONEncoder(config.EncoderConfig)
-	zapCore := zapcore.NewCore(encoder, writer, zapcore.DebugLevel)
-	z := zap.New(zapCore)
-
-	return &ZapLogger{log: z}
+// Helper function to create an observed logger for testing
+func createObservedLogger() (core.Logger, *observer.ObservedLogs) {
+	obs, logs := observer.New(zapcore.DebugLevel)
+	z := zap.New(obs)
+	return &ZapLogger{log: z}, logs
 }
 
-// Helper function to parse JSON log output and validate timestamp format
-func validateTimestampFormat(t *testing.T, logOutput string) {
-	if logOutput == "" {
-		t.Error("expected log output, got empty string")
+// Helper function to get the last logged entry at a specific level
+func getLastEntryAtLevel(logs *observer.ObservedLogs, level zapcore.Level) *observer.LoggedEntry {
+	entries := logs.All()
+	// Find the last entry with the specified level
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Level == level {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// Helper to validate timestamp of a log entry
+func validateEntryTimestamp(t *testing.T, entry *observer.LoggedEntry, maxDiffSeconds float64) {
+	if entry.Time.IsZero() {
+		t.Error("expected log entry to have a timestamp")
 		return
 	}
-
-	var logEntry map[string]interface{}
-	if err := json.Unmarshal([]byte(logOutput), &logEntry); err != nil {
-		t.Errorf("failed to parse log output as JSON: %v", err)
-		return
-	}
-
-	// Check if timestamp field exists
-	tsField, exists := logEntry["ts"]
-	if !exists {
-		t.Error("expected 'ts' field in log output")
-		return
-	}
-
-	// Verify timestamp is a number (Unix timestamp in seconds with fractional part)
-	tsFloat, ok := tsField.(float64)
-	if !ok {
-		t.Errorf("expected timestamp to be a number, got %T", tsField)
-		return
-	}
-
-	// Verify timestamp is reasonable (not far in the past or future)
-	now := time.Now().Unix()
-	logTimestamp := int64(tsFloat)
-	timeDiff := now - logTimestamp
-
-	if timeDiff > 60 || timeDiff < -60 {
-		t.Errorf("timestamp seems incorrect: logged at %d but current time is %d (diff: %d seconds)", logTimestamp, now, timeDiff)
+	
+	now := time.Now()
+	timeDiff := now.Sub(entry.Time).Seconds()
+	if timeDiff > maxDiffSeconds || timeDiff < -maxDiffSeconds {
+		t.Errorf("timestamp seems incorrect: logged at %v but current time is %v (diff: %.1f seconds)", 
+			entry.Time, now, timeDiff)
 	}
 }
 
@@ -146,7 +130,6 @@ func TestGetDevLogger(t *testing.T) {
 
 
 func TestDebug(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -171,34 +154,27 @@ func TestDebug(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("Debug panicked unexpectedly: %v", r)
-					}
-				}
-			}()
+			logger, logs := createObservedLogger()
 			logger.Debug(tt.msg)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
+			if entry == nil {
+				t.Error("expected at least one debug log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
 		})
 	}
-
-	// Test timestamp format
-	t.Run("timestamp format", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.Debug("test message")
-
-		// Sync to flush buffer
-		zapLogger := testLogger.(*ZapLogger)
-		zapLogger.log.Sync()
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})
 }
 
 func TestInfo(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -223,34 +199,27 @@ func TestInfo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("Info panicked unexpectedly: %v", r)
-					}
-				}
-			}()
+			logger, logs := createObservedLogger()
 			logger.Info(tt.msg)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.InfoLevel)
+			if entry == nil {
+				t.Error("expected at least one info log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
 		})
 	}
-
-	// Test timestamp format
-	t.Run("timestamp format", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.Info("test message")
-
-		// Sync to flush buffer
-		zapLogger := testLogger.(*ZapLogger)
-		zapLogger.log.Sync()
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})
 }
 
 func TestWarn(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -275,34 +244,27 @@ func TestWarn(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("Warn panicked unexpectedly: %v", r)
-					}
-				}
-			}()
+			logger, logs := createObservedLogger()
 			logger.Warn(tt.msg)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.WarnLevel)
+			if entry == nil {
+				t.Error("expected at least one warn log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
 		})
 	}
-
-	// Test timestamp format
-	t.Run("timestamp format", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.Warn("test message")
-
-		// Sync to flush buffer
-		zapLogger := testLogger.(*ZapLogger)
-		zapLogger.log.Sync()
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})
 }
 
 func TestError(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -327,34 +289,27 @@ func TestError(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("Error panicked unexpectedly: %v", r)
-					}
-				}
-			}()
+			logger, logs := createObservedLogger()
 			logger.Error(tt.msg)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.ErrorLevel)
+			if entry == nil {
+				t.Error("expected at least one error log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
 		})
 	}
-
-	// Test timestamp format
-	t.Run("timestamp format", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.Error("test message")
-
-		// Sync to flush buffer
-		zapLogger := testLogger.(*ZapLogger)
-		zapLogger.log.Sync()
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})
 }
 
 func TestDebugWithTags(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -401,28 +356,43 @@ func TestDebugWithTags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("DebugWithTags panicked unexpectedly: %v", r)
+			logger, logs := createObservedLogger()
+			logger.DebugWithTags(tt.msg, tt.tags)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
+			if entry == nil {
+				t.Error("expected at least one debug log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
+			
+			// Verify tags were recorded as fields
+			if tt.tags != nil && len(tt.tags) > 0 {
+				for key, expectedValue := range tt.tags {
+					found := false
+					for _, field := range entry.Context {
+						if field.Key == key && field.String == expectedValue {
+							found = true
+							break
+						}
+					}
+					if !found && key != "" {
+						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
 					}
 				}
-			}()
-			logger.DebugWithTags(tt.msg, tt.tags)
+			}
 		})
 	}
-	// Test timestamp format with tags
-	t.Run("timestamp format with tags", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.DebugWithTags("test message", map[string]string{"key": "value"})
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})}
+}
 
 func TestInfoWithTags(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -469,28 +439,43 @@ func TestInfoWithTags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("InfoWithTags panicked unexpectedly: %v", r)
+			logger, logs := createObservedLogger()
+			logger.InfoWithTags(tt.msg, tt.tags)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.InfoLevel)
+			if entry == nil {
+				t.Error("expected at least one info log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
+			
+			// Verify tags were recorded as fields
+			if tt.tags != nil && len(tt.tags) > 0 {
+				for key, expectedValue := range tt.tags {
+					found := false
+					for _, field := range entry.Context {
+						if field.Key == key && field.String == expectedValue {
+							found = true
+							break
+						}
+					}
+					if !found && key != "" {
+						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
 					}
 				}
-			}()
-			logger.InfoWithTags(tt.msg, tt.tags)
+			}
 		})
 	}
-	// Test timestamp format with tags
-	t.Run("timestamp format with tags", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.InfoWithTags("test message", map[string]string{"key": "value"})
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})}
+}
 
 func TestWarnWithTags(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -531,28 +516,43 @@ func TestWarnWithTags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("WarnWithTags panicked unexpectedly: %v", r)
+			logger, logs := createObservedLogger()
+			logger.WarnWithTags(tt.msg, tt.tags)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.WarnLevel)
+			if entry == nil {
+				t.Error("expected at least one warn log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
+			
+			// Verify tags were recorded as fields
+			if tt.tags != nil && len(tt.tags) > 0 {
+				for key, expectedValue := range tt.tags {
+					found := false
+					for _, field := range entry.Context {
+						if field.Key == key && field.String == expectedValue {
+							found = true
+							break
+						}
+					}
+					if !found && key != "" {
+						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
 					}
 				}
-			}()
-			logger.WarnWithTags(tt.msg, tt.tags)
+			}
 		})
 	}
-	// Test timestamp format with tags
-	t.Run("timestamp format with tags", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.WarnWithTags("test message", map[string]string{"key": "value"})
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})}
+}
 
 func TestErrorWithTags(t *testing.T) {
-	logger := GetDevLogger()
 	tests := []struct {
 		name      string
 		msg       string
@@ -599,25 +599,47 @@ func TestErrorWithTags(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func() {
-				if r := recover(); r != nil {
-					if !tt.expectErr {
-						t.Errorf("ErrorWithTags panicked unexpectedly: %v", r)
+			logger, logs := createObservedLogger()
+			logger.ErrorWithTags(tt.msg, tt.tags)
+			
+			// Verify log entry was captured
+			entry := getLastEntryAtLevel(logs, zapcore.ErrorLevel)
+			if entry == nil {
+				t.Error("expected at least one error log entry, got none")
+				return
+			}
+			
+			if entry.Message != tt.msg {
+				t.Errorf("expected message %q, got %q", tt.msg, entry.Message)
+			}
+			
+			// Validate timestamp format
+			validateEntryTimestamp(t, entry, 5.0)
+			
+			// Verify tags were recorded as fields
+			if tt.tags != nil && len(tt.tags) > 0 {
+				for key, expectedValue := range tt.tags {
+					found := false
+					for _, field := range entry.Context {
+						if field.Key == key {
+							// Handle empty values specially
+							if expectedValue == "" && field.String == "" {
+								found = true
+								break
+							} else if field.String == expectedValue {
+								found = true
+								break
+							}
+						}
+					}
+					if !found && key != "" {
+						t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
 					}
 				}
-			}()
-			logger.ErrorWithTags(tt.msg, tt.tags)
+			}
 		})
 	}
-	// Test timestamp format with tags
-	t.Run("timestamp format with tags", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.ErrorWithTags("test message", map[string]string{"key": "value"})
-
-		output := buf.String()
-		validateTimestampFormat(t, output)
-	})}
+}
 
 func TestConvertTags(t *testing.T) {
 	tests := []struct {
@@ -672,22 +694,37 @@ func TestConvertTags(t *testing.T) {
 				t.Errorf("expected %d fields, got %d", tt.expectedLen, len(fields))
 			}
 
-			// zap.Field is an opaque type, so we can't inspect its internal structure
-			// Just verify the correct number of fields were created
+			// zap.Field is an opaque type, so we verify the correct number of fields were created
 		})
 	}
 
-	// Test timestamp format with converted tags
-	t.Run("timestamp format with converted tags", func(t *testing.T) {
-		buf := &bytes.Buffer{}
-		testLogger := createTestLogger(buf)
-		testLogger.DebugWithTags("test message with converted tags", map[string]string{"key": "value"})
+	// Test that tags are correctly converted and logged
+	t.Run("converted tags in log output", func(t *testing.T) {
+		logger, logs := createObservedLogger()
+		testTags := map[string]string{"key": "value", "user": "alice"}
+		logger.DebugWithTags("test message with converted tags", testTags)
 
-		// Sync to flush buffer
-		zapLogger := testLogger.(*ZapLogger)
-		zapLogger.log.Sync()
+		entry := getLastEntryAtLevel(logs, zapcore.DebugLevel)
+		if entry == nil {
+			t.Error("expected at least one debug log entry, got none")
+			return
+		}
 
-		output := buf.String()
-		validateTimestampFormat(t, output)
+		// Validate timestamp format
+		validateEntryTimestamp(t, entry, 5.0)
+
+		// Verify tags were recorded as fields
+		for key, expectedValue := range testTags {
+			found := false
+			for _, field := range entry.Context {
+				if field.Key == key && field.String == expectedValue {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("expected tag %q=%q in log fields", key, expectedValue)
+			}
+		}
 	})
 }

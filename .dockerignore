@@ -1,0 +1,15 @@
+.git
+.gitignore
+*.md
+.vscode
+.idea
+.DS_Store
+*.swp
+*.swo
+*~
+.env
+.env.local
+node_modules
+build
+dist
+*.tmp
