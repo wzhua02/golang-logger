@@ -42,11 +42,12 @@ Path: github.com/yourorg/logger/core
 logger.go — Logger interface
 package logger
 
+```
 type Logger interface {
-Debug(msg string)
-Info(msg string)
-Warn(msg string)
-Error(msg string)
+    Debug(msg string)
+    Info(msg string)
+    Warn(msg string)
+    Error(msg string)
 
     DebugWithTags(msg string, tags map[string]string)
     InfoWithTags(msg string, tags map[string]string)
@@ -54,8 +55,11 @@ Error(msg string)
     ErrorWithTags(msg string, tags map[string]string)
 
 }
+```
 
 field.go — Typed Field Helpers
+
+```
 package logger
 
 type FieldType int
@@ -101,6 +105,7 @@ func (NoopLogger) WarnWithTags(msg string, tags map[string]string) {}
 func (NoopLogger) ErrorWithTags(msg string, tags map[string]string) {}
 
 func NewNoop() Logger { return NoopLogger{} }
+```
 
 4. Zap Adapter Module (zap)
 

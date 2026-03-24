@@ -1,17 +1,16 @@
-package zapadapter
+package zap
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
-	core "github.com/woozh02/log-lib/logger/core"
+	"github.com/woozh02/log-lib/internal/core"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
-// ZapLogger is an adapter that implements the Logger interface using go.uber.org/zap
-type ZapLogger struct {
+// zapLogger is an adapter that implements the Logger interface using go.uber.org/zap
+type zapLogger struct {
 	log *zap.Logger
 }
 
@@ -42,38 +41,24 @@ func initZapLogger(isDev bool) *zap.Logger {
 	return zap.New(core)
 }
 
+func newZapLogger(zl *zap.Logger) core.Logger {
+	return &zapLogger{log: zl}
+}
+
 // GetLogger returns a production-configured zap logger wrapped in the Logger interface,
 // or a NoopLogger if initialization fails
 func GetLogger() core.Logger {
-	return createZapLogger(false)
+	return newZapLogger(initZapLogger(false))
 }
 
 // GetDevLogger returns a development-configured zap logger wrapped in the Logger interface,
 // or a NoopLogger if initialization fails
 func GetDevLogger() core.Logger {
-	return createZapLogger(true)
-}
-
-// createZapLogger safely initializes a zap logger and returns a NoopLogger on failure.
-// On initialization failure, it gracefully degrades to NoopLogger.
-func createZapLogger(isDev bool) (logger core.Logger) {
-	defer func() {
-		if r := recover(); r != nil {
-			logger = core.NewNoop()
-			fmt.Fprintf(os.Stderr, "WARNING: Zap logger initialization panicked: %v. Falling back to NoopLogger.\n", r)
-		}
-	}()
-
-	z := initZapLogger(isDev)
-	if z == nil {
-		fmt.Fprintf(os.Stderr, "WARNING: Zap logger initialization returned nil. Falling back to NoopLogger.\n")
-		return core.NewNoop()
-	}
-	return &ZapLogger{log: z}
+	return newZapLogger(initZapLogger(true))
 }
 
 // Debug logs a debug message
-func (l *ZapLogger) Debug(msg string) {
+func (l *zapLogger) Debug(msg string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -81,7 +66,7 @@ func (l *ZapLogger) Debug(msg string) {
 }
 
 // Info logs an info message
-func (l *ZapLogger) Info(msg string) {
+func (l *zapLogger) Info(msg string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -89,7 +74,7 @@ func (l *ZapLogger) Info(msg string) {
 }
 
 // Warn logs a warning message
-func (l *ZapLogger) Warn(msg string) {
+func (l *zapLogger) Warn(msg string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -97,7 +82,7 @@ func (l *ZapLogger) Warn(msg string) {
 }
 
 // Error logs an error message
-func (l *ZapLogger) Error(msg string) {
+func (l *zapLogger) Error(msg string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -105,7 +90,7 @@ func (l *ZapLogger) Error(msg string) {
 }
 
 // DebugWithTags logs a debug message with tags
-func (l *ZapLogger) DebugWithTags(msg string, tags map[string]string) {
+func (l *zapLogger) DebugWithTags(msg string, tags map[string]string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -113,7 +98,7 @@ func (l *ZapLogger) DebugWithTags(msg string, tags map[string]string) {
 }
 
 // InfoWithTags logs an info message with tags
-func (l *ZapLogger) InfoWithTags(msg string, tags map[string]string) {
+func (l *zapLogger) InfoWithTags(msg string, tags map[string]string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -121,7 +106,7 @@ func (l *ZapLogger) InfoWithTags(msg string, tags map[string]string) {
 }
 
 // WarnWithTags logs a warning message with tags
-func (l *ZapLogger) WarnWithTags(msg string, tags map[string]string) {
+func (l *zapLogger) WarnWithTags(msg string, tags map[string]string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}
@@ -129,7 +114,7 @@ func (l *ZapLogger) WarnWithTags(msg string, tags map[string]string) {
 }
 
 // ErrorWithTags logs an error message with tags
-func (l *ZapLogger) ErrorWithTags(msg string, tags map[string]string) {
+func (l *zapLogger) ErrorWithTags(msg string, tags map[string]string) {
 	if strings.TrimSpace(msg) == "" {
 		return
 	}

@@ -1,4 +1,4 @@
-package logger
+package core
 
 // Logger defines the interface for logging with and without tags
 type Logger interface {

@@ -1,4 +1,4 @@
-package zapadapter
+package zap
 
 import (
 	"bytes"
@@ -8,9 +8,94 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	core "github.com/woozh02/log-lib/internal/core"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
+
+func TestGetLogger(t *testing.T) {
+	tests := []struct {
+		name      string
+		validate  func(t *testing.T, logger core.Logger)
+		expectErr bool
+	}{
+		{
+			name: "returns non-nil logger",
+			validate: func(t *testing.T, logger core.Logger) {
+				if logger == nil {
+					t.Error("expected non-nil logger")
+				}
+			},
+			expectErr: false,
+		},
+		{
+			name: "returns zapLogger type",
+			validate: func(t *testing.T, logger core.Logger) {
+				_, ok := logger.(*zapLogger)
+				if !ok {
+					t.Errorf("expected *zapLogger, got %T", logger)
+				}
+			},
+			expectErr: false,
+		},
+		{
+			name: "implements core.Logger interface",
+			validate: func(t *testing.T, logger core.Logger) {
+				var _ core.Logger = logger
+			},
+			expectErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := GetLogger()
+			tt.validate(t, logger)
+		})
+	}
+}
+
+func TestGetDevLogger(t *testing.T) {
+	tests := []struct {
+		name      string
+		validate  func(t *testing.T, logger core.Logger)
+		expectErr bool
+	}{
+		{
+			name: "returns non-nil logger",
+			validate: func(t *testing.T, logger core.Logger) {
+				if logger == nil {
+					t.Error("expected non-nil logger")
+				}
+			},
+			expectErr: false,
+		},
+		{
+			name: "returns zapLogger type",
+			validate: func(t *testing.T, logger core.Logger) {
+				_, ok := logger.(*zapLogger)
+				if !ok {
+					t.Errorf("expected *zapLogger, got %T", logger)
+				}
+			},
+			expectErr: false,
+		},
+		{
+			name: "implements core.Logger interface",
+			validate: func(t *testing.T, logger core.Logger) {
+				var _ core.Logger = logger
+			},
+			expectErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := GetDevLogger()
+			tt.validate(t, logger)
+		})
+	}
+}
 
 // fixedClock implements zapcore.Clock with a fixed time
 type fixedClock struct {
@@ -26,7 +111,7 @@ func (c fixedClock) NewTicker(d time.Duration) *time.Ticker {
 }
 
 // newTestLogger creates a test logger with a buffer and fixed clock
-func newTestLogger() (*zap.Logger, *bytes.Buffer) {
+func newTestLogger() (core.Logger, *bytes.Buffer) {
 	buf := &bytes.Buffer{}
 	encoderConfig := getEncoderConfig()
 	encoder := zapcore.NewJSONEncoder(encoderConfig)
@@ -34,9 +119,8 @@ func newTestLogger() (*zap.Logger, *bytes.Buffer) {
 	level := zap.NewAtomicLevelAt(zap.DebugLevel)
 	fixedTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	core := zapcore.NewCore(encoder, writerSync, level)
-	core = core.With([]zapcore.Field{zap.Time("timestamp", fixedTime)})
-	logger := zap.New(core)
-	return logger, buf
+	logger := zap.New(core, zap.WithClock(fixedClock{t: fixedTime}))
+	return newZapLogger(logger), buf
 }
 
 // matchTimeFormat validates that a timestamp string matches ISO8601 format
@@ -95,8 +179,7 @@ func TestDebug(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.Debug(tt.message)
+			logger.Debug(tt.message)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -158,8 +241,7 @@ func TestInfo(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.Info(tt.message)
+			logger.Info(tt.message)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -222,8 +304,7 @@ func TestWarn(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.Warn(tt.message)
+			logger.Warn(tt.message)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -285,8 +366,7 @@ func TestError(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.Error(tt.message)
+			logger.Error(tt.message)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -371,8 +451,7 @@ func TestDebugWithTags(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.DebugWithTags(tt.message, tt.tags)
+			logger.DebugWithTags(tt.message, tt.tags)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -463,8 +542,7 @@ func TestInfoWithTags(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.InfoWithTags(tt.message, tt.tags)
+			logger.InfoWithTags(tt.message, tt.tags)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -555,8 +633,7 @@ func TestWarnWithTags(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.WarnWithTags(tt.message, tt.tags)
+			logger.WarnWithTags(tt.message, tt.tags)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {
@@ -648,8 +725,7 @@ func TestErrorWithTags(t *testing.T) {
 	for _, tt := range testcases {
 		t.Run(tt.name, func(t *testing.T) {
 			logger, buf := newTestLogger()
-			zapLogger := &ZapLogger{log: logger}
-			zapLogger.ErrorWithTags(tt.message, tt.tags)
+			logger.ErrorWithTags(tt.message, tt.tags)
 
 			// Empty messages should not generate any logs
 			if strings.TrimSpace(tt.message) == "" {

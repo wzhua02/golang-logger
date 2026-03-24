@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	zapAdapter "github.com/woozh02/log-lib/logger/zap"
+	loglib "github.com/woozh02/log-lib"
 )
 
 func main() {
-	fmt.Println("=== Running Zap Logger Demo ===\n")
+	fmt.Println("=== Running Zap Logger Demo ===")
 
 	// Demo 1: Production Logger
 	fmt.Println("--- Production Logger Demo ---")
@@ -28,7 +28,7 @@ func main() {
 
 // demoProductionLogger shows basic usage of the production logger
 func demoProductionLogger() {
-	logger := zapAdapter.GetLogger()
+	logger := loglib.GetLogger()
 
 	logger.Debug("Debug message from production logger")
 	logger.Info("Application started successfully")
@@ -38,7 +38,7 @@ func demoProductionLogger() {
 
 // demoDevelopmentLogger shows the development logger with more verbose output
 func demoDevelopmentLogger() {
-	logger := zapAdapter.GetDevLogger()
+	logger := loglib.GetDevLogger()
 
 	logger.Debug("Debug message from dev logger - more verbose output")
 	logger.Info("Development environment detected")
@@ -48,7 +48,7 @@ func demoDevelopmentLogger() {
 
 // demoLoggingWithTags shows how to add structured data (tags) to logs
 func demoLoggingWithTags() {
-	logger := zapAdapter.GetLogger()
+	logger := loglib.GetLogger()
 
 	// Simple tags
 	logger.DebugWithTags(
@@ -96,7 +96,7 @@ func demoLoggingWithTags() {
 
 // demoErrorHandling shows practical error logging scenarios
 func demoErrorHandling() {
-	logger := zapAdapter.GetDevLogger()
+	logger := loglib.GetDevLogger()
 
 	// File processing error
 	logger.ErrorWithTags(
